@@ -14,8 +14,6 @@
 // Cada pixel interno recebe (soma dos 9 vizinhos + 4) / 9 e a borda da imagem
 // não muda. Cada iteração lê de um buffer e escreve em outro.
 
-#define _POSIX_C_SOURCE 200809L
-
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,22 +21,12 @@
 #include <sys/stat.h>
 #include <time.h>
 
-// No Windows (MinGW) o mkdir recebe só 1 argumento
-#ifdef _WIN32
-#include <direct.h>
-#define CRIAR_PASTA(caminho) _mkdir(caminho)
-#else
-#define CRIAR_PASTA(caminho) mkdir(caminho, 0755)
-#endif
-
-// Imagem em tons de cinza, pixel (l, c) em pixels[l * largura + c]
 typedef struct {
     unsigned char *pixels;
     int largura;
     int altura;
 } Imagem;
 
-// Lê um PGM binário (P5). Encerra o programa em caso de erro.
 Imagem ler_pgm(const char *caminho) {
     FILE *arquivo = fopen(caminho, "rb");
     if (!arquivo) {
@@ -120,7 +108,6 @@ unsigned char *executar_blur(unsigned char *buffer_atual, unsigned char *buffer_
     return buffer_atual;
 }
 
-// Instante atual em segundos
 double agora(void) {
     struct timespec instante;
     clock_gettime(CLOCK_MONOTONIC, &instante);
@@ -142,7 +129,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "iteracoes precisa ser um inteiro positivo\n");
         return 1;
     }
-    if (CRIAR_PASTA(pasta_saida) != 0 && errno != EEXIST) {
+    if (mkdir(pasta_saida, 0755) != 0 && errno != EEXIST) {
         fprintf(stderr, "Erro ao criar a pasta %s\n", pasta_saida);
         return 1;
     }
@@ -160,7 +147,6 @@ int main(int argc, char **argv) {
     int altura = frame.altura;
     size_t total_pixels = (size_t)largura * altura;
 
-    // Buffers reaproveitados em todos os frames
     unsigned char *buffer_a = malloc(total_pixels);
     unsigned char *buffer_b = malloc(total_pixels);
 

@@ -18,55 +18,35 @@
 // vizinho de baixo (halo). Antes de cada iteração os vizinhos trocam essas
 // linhas. O resultado é idêntico ao do sequencial.
 
-#define _POSIX_C_SOURCE 200809L
-
 #include <errno.h>
 #include <mpi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <time.h>
-
-// No Windows (MinGW) o mkdir recebe só 1 argumento
-#ifdef _WIN32
-#include <direct.h>
-#define CRIAR_PASTA(caminho) _mkdir(caminho)
-#else
-#define CRIAR_PASTA(caminho) mkdir(caminho, 0755)
-#endif
 
 #define TAG_FAIXA 1
 #define TAG_RESULTADO 2
 #define TAG_HALO_PARA_CIMA 3
 #define TAG_HALO_PARA_BAIXO 4
 
-// Imagem em tons de cinza, pixel (l, c) em pixels[l * largura + c]
 typedef struct {
     unsigned char *pixels;
     int largura;
     int altura;
 } Imagem;
 
-// Faixa de um processo. Os buffers têm num_linhas + 2 linhas: a linha 0 é o
-// halo de cima, as linhas 1 a num_linhas são da faixa e a última é o halo de
-// baixo. A cada iteração lê-se de um buffer e escreve-se no outro.
+// Os buffers têm num_linhas + 2 linhas: a linha 0 é o halo de cima, as
+// linhas 1 a num_linhas são da faixa e a última é o halo de baixo.
 typedef struct {
-    int linha_inicial; // Primeira linha da faixa na imagem
+    int linha_inicial;
     int num_linhas;
     unsigned char *buffer_atual;
     unsigned char *buffer_novo;
 } AreaTrabalho;
 
-// Instante atual em segundos
-double agora(void) {
-    struct timespec instante;
-    clock_gettime(CLOCK_MONOTONIC, &instante);
-    return instante.tv_sec + instante.tv_nsec / 1e9;
-}
-
-// Lê um PGM binário (P5). Retorna 1 em sucesso e 0 em erro. Não encerra o
-// programa em caso de erro para que todos os processos terminem juntos.
+// Retorna 0 em erro em vez de chamar exit, para que todos os processos
+// terminem juntos
 int ler_pgm(const char *caminho, Imagem *imagem) {
     FILE *arquivo = fopen(caminho, "rb");
     if (!arquivo) {
@@ -103,7 +83,6 @@ int ler_pgm(const char *caminho, Imagem *imagem) {
     return 1;
 }
 
-// Grava a imagem em PGM binário. Retorna 1 em sucesso.
 int escrever_pgm(const char *caminho, const unsigned char *pixels, int largura, int altura) {
     FILE *arquivo = fopen(caminho, "wb");
     if (!arquivo) {
@@ -121,7 +100,7 @@ int escrever_pgm(const char *caminho, const unsigned char *pixels, int largura, 
     return 1;
 }
 
-// Faixa de linhas de um processo. As faixas diferem em no máximo 1 linha.
+// As faixas diferem em no máximo 1 linha
 void calcular_faixa(int rank, int num_processos, int altura, int *linha_inicial, int *num_linhas) {
     *linha_inicial = rank * altura / num_processos;
     *num_linhas = (rank + 1) * altura / num_processos - *linha_inicial;
@@ -170,10 +149,8 @@ void trocar_com_vizinho(int vizinho, unsigned char *linha_enviar, unsigned char 
     }
 }
 
-// Envia a primeira linha da faixa para o vizinho de cima e a última para o de
-// baixo, recebendo deles as linhas de halo. Ranks pares falam primeiro com o
-// vizinho de baixo e ímpares com o de cima, assim cada par se encontra ao
-// mesmo tempo. Na troca com o vizinho de baixo eu sou o menor rank do par.
+// Ranks pares falam primeiro com o vizinho de baixo e ímpares com o de cima,
+// assim cada par se encontra ao mesmo tempo
 void trocar_halos(const AreaTrabalho *area, unsigned char *buffer, int largura, int rank, int num_processos) {
     unsigned char *halo_de_cima = buffer;
     unsigned char *primeira_linha = buffer + (size_t)largura;
@@ -192,8 +169,7 @@ void trocar_halos(const AreaTrabalho *area, unsigned char *buffer, int largura, 
     }
 }
 
-// Executa as N iterações. Antes de cada uma os processos trocam os halos.
-// A linha 0 e a última linha da imagem não mudam, então não são calculadas.
+// A primeira e a última linha da imagem não mudam, então não são calculadas
 void executar_blur(AreaTrabalho *area, int largura, int altura, int rank, int num_processos, int num_iteracoes,
                    double *tempo_calculo, double *tempo_comunicacao) {
     unsigned char *buffer_atual = area->buffer_atual;
@@ -209,13 +185,13 @@ void executar_blur(AreaTrabalho *area, int largura, int altura, int rank, int nu
     }
 
     for (int iteracao = 0; iteracao < num_iteracoes; iteracao++) {
-        double inicio = agora();
+        double inicio = MPI_Wtime();
         trocar_halos(area, buffer_atual, largura, rank, num_processos);
-        *tempo_comunicacao += agora() - inicio;
+        *tempo_comunicacao += MPI_Wtime() - inicio;
 
-        inicio = agora();
+        inicio = MPI_Wtime();
         filtro_linhas(buffer_atual, buffer_novo, largura, primeira, ultima);
-        *tempo_calculo += agora() - inicio;
+        *tempo_calculo += MPI_Wtime() - inicio;
 
         unsigned char *ponteiro_temporario = buffer_atual;
         buffer_atual = buffer_novo;
@@ -226,9 +202,8 @@ void executar_blur(AreaTrabalho *area, int largura, int altura, int rank, int nu
     area->buffer_novo = buffer_novo;
 }
 
-// O processo 0 envia a cada processo a sua faixa do frame, que fica a partir
-// da linha 1 do buffer. Os dois buffers ficam iguais para que as linhas que
-// não são calculadas existam nos dois.
+// Os dois buffers ficam iguais para que as linhas que não são calculadas
+// existam nos dois
 void distribuir_faixas(const Imagem *frame, AreaTrabalho *area, int largura, int altura, int rank, int num_processos) {
     if (rank == 0) {
         for (int destino = 1; destino < num_processos; destino++) {
@@ -246,7 +221,6 @@ void distribuir_faixas(const Imagem *frame, AreaTrabalho *area, int largura, int
     memcpy(area->buffer_novo, area->buffer_atual, (size_t)(area->num_linhas + 2) * largura);
 }
 
-// O processo 0 junta as faixas calculadas na imagem final
 void coletar_faixas(const AreaTrabalho *area, unsigned char *resultado, int largura, int altura, int rank, int num_processos) {
     if (rank == 0) {
         for (int origem = 1; origem < num_processos; origem++) {
@@ -289,21 +263,20 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    // O processo 0 lê o primeiro frame e repassa as dimensões
     Imagem frame = {NULL, 0, 0};
     int dimensoes[3] = {0, 0, 0}; // leitura ok, largura, altura
     double tempo_leitura = 0.0;
     if (rank == 0) {
-        if (CRIAR_PASTA(pasta_saida) != 0 && errno != EEXIST) {
+        if (mkdir(pasta_saida, 0755) != 0 && errno != EEXIST) {
             fprintf(stderr, "Erro ao criar a pasta %s\n", pasta_saida);
         } else {
-            double inicio = agora();
+            double inicio = MPI_Wtime();
             if (ler_pgm(caminhos_frames[0], &frame)) {
                 dimensoes[0] = 1;
                 dimensoes[1] = frame.largura;
                 dimensoes[2] = frame.altura;
             }
-            tempo_leitura += agora() - inicio;
+            tempo_leitura += MPI_Wtime() - inicio;
         }
     }
     MPI_Bcast(dimensoes, 3, MPI_INT, 0, MPI_COMM_WORLD);
@@ -323,12 +296,11 @@ int main(int argc, char **argv) {
         MPI_Finalize();
         return 1;
     }
-    // Buffers reaproveitados em todos os frames
     AreaTrabalho area;
     calcular_faixa(rank, num_processos, altura, &area.linha_inicial, &area.num_linhas);
     area.buffer_atual = calloc((size_t)(area.num_linhas + 2) * largura, 1);
     area.buffer_novo = calloc((size_t)(area.num_linhas + 2) * largura, 1);
-    unsigned char *imagem_resultado = NULL; // Só o processo 0 monta a imagem final
+    unsigned char *imagem_resultado = NULL;
     if (rank == 0) {
         imagem_resultado = malloc(total_pixels);
     }
@@ -342,13 +314,12 @@ int main(int argc, char **argv) {
     int frames_processados = 0;
 
     MPI_Barrier(MPI_COMM_WORLD);
-    double instante_inicio = agora();
+    double instante_inicio = MPI_Wtime();
 
     for (int indice = 0; indice < num_frames; indice++) {
-        // O processo 0 lê o frame e avisa os demais se deu certo
         int continuar = 1;
         if (rank == 0 && indice > 0) {
-            double inicio = agora();
+            double inicio = MPI_Wtime();
             free(frame.pixels);
             frame.pixels = NULL;
             if (!ler_pgm(caminhos_frames[indice], &frame)) {
@@ -357,7 +328,7 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "%s tem dimensões diferentes do primeiro frame\n", caminhos_frames[indice]);
                 continuar = 0;
             }
-            tempo_leitura += agora() - inicio;
+            tempo_leitura += MPI_Wtime() - inicio;
         }
         MPI_Bcast(&continuar, 1, MPI_INT, 0, MPI_COMM_WORLD);
         if (!continuar) {
@@ -365,30 +336,30 @@ int main(int argc, char **argv) {
             break;
         }
 
-        double inicio = agora();
+        double inicio = MPI_Wtime();
         distribuir_faixas(&frame, &area, largura, altura, rank, num_processos);
-        tempo_distribuicao += agora() - inicio;
+        tempo_distribuicao += MPI_Wtime() - inicio;
 
         executar_blur(&area, largura, altura, rank, num_processos, num_iteracoes, &tempo_calculo, &tempo_comunicacao);
 
-        inicio = agora();
+        inicio = MPI_Wtime();
         coletar_faixas(&area, imagem_resultado, largura, altura, rank, num_processos);
-        tempo_coleta += agora() - inicio;
+        tempo_coleta += MPI_Wtime() - inicio;
 
         if (rank == 0) {
-            inicio = agora();
+            inicio = MPI_Wtime();
             char caminho[4096];
             snprintf(caminho, sizeof(caminho), "%s/blur_%04d.pgm", pasta_saida, indice);
             if (!escrever_pgm(caminho, imagem_resultado, largura, altura)) {
                 execucao_com_sucesso = 0;
             }
-            tempo_escrita += agora() - inicio;
+            tempo_escrita += MPI_Wtime() - inicio;
         }
         frames_processados++;
     }
 
     MPI_Barrier(MPI_COMM_WORLD);
-    double tempo_total = agora() - instante_inicio;
+    double tempo_total = MPI_Wtime() - instante_inicio;
 
     if (rank == 0) {
         printf("Frames: %d de %dx%d pixels\n", frames_processados, largura, altura);
